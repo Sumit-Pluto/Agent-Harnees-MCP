@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom MCP + Groq Client</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f4f6f9;
+            max-width: 1000px;
+            margin: 3rem auto;
+            color: #333;
+        }
+
+        h2 {
+            text-align: center;
+            color: #1a73e8;
+            margin-bottom: 2rem;
+        }
+
+        #chat-box {
+            height: 600px;
+            border: none;
+            background-color: white;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+            padding: 1.5rem;
+            overflow-y: scroll;
+            margin-bottom: 1.5rem;
+        }
+
+        .message {
+            margin-bottom: 1.25rem;
+            padding: 1rem 1.25rem;
+            border-radius: 8px;
+            line-height: 1.5;
+            font-size: 0.95rem;
+        }
+
+        .user {
+            background-color: #e3f2fd;
+            text-align: right;
+            margin-left: auto;
+            max-width: 80%;
+            color: #0056b3;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.02);
+            border-bottom-right-radius: 2px;
+        }
+
+        .bot {
+            background-color: #f8f9fa;
+            margin-right: auto;
+            max-width: 95%;
+            border: 1px solid #eee;
+            border-bottom-left-radius: 2px;
+        }
+
+        table {
+            border-radius: 6px;
+            overflow: hidden;
+            box-shadow: 0 0 10px rgba(0, 0, 0, 0.02);
+        }
+
+        th {
+            background-color: #1a73e8 !important;
+            color: white;
+            border: none !important;
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        td {
+            border: 1px solid #f0f0f0 !important;
+            font-size: 0.85rem;
+        }
+
+        tbody tr:nth-child(even) {
+            background-color: #f8f9fa;
+        }
+
+        .input-area {
+            display: flex;
+            gap: 0.75rem;
+            background: white;
+            padding: 1rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+        }
+
+        input {
+            flex-grow: 1;
+            padding: 1rem 1.25rem;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 1rem;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input:focus {
+            border-color: #1a73e8;
+        }
+
+        button {
+            padding: 1rem 1.75rem;
+            background-color: #1a73e8;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: bold;
+            cursor: pointer;
+            font-size: 1rem;
+            transition: background-color 0.2s;
+        }
+
+        button:hover {
+            background-color: #1557b0;
+        }
+    </style>
+</head>
+
+<body>
+
+    <h2>Remote Database Agent</h2>
+    <div id="chat-box"></div>
+
+    <div class="input-area">
+        <input type="text" id="user-input" placeholder="Ask a question about your database...">
+        <button onclick="sendMessage()">Send</button>
+    </div>
+
+    <script>
+        const chatBox = document.getElementById('chat-box');
+        const userInput = document.getElementById('user-input');
+
+        let currentThreadId = null;
+
+        async function sendMessage() {
+            const text = userInput.value;
+            if (!text) return;
+
+            // Append User Message
+            appendMessage(text, 'user');
+            userInput.value = '';
+
+            try {
+                // Call our local Node.js backend
+                const payload = { prompt: text };
+                if (currentThreadId) {
+                    payload.threadId = currentThreadId;
+                }
+
+                const response = await fetch('http://localhost:3001/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+                if (data.threadId) {
+                    currentThreadId = data.threadId;
+                }
+                appendMessage(data.reply, 'bot', data.rawData);
+            } catch (error) {
+                appendMessage("Error communicating with the backend.", 'bot');
+            }
+        }
+
+        function appendMessage(text, sender, rawData = null) {
+            const div = document.createElement('div');
+            div.className = `message ${sender}`;
+
+            if (rawData) {
+                rawData.forEach(item => {
+                    let parsedData = item.data;
+
+                    // If parsedData is an object that contains an array as one of its values, extract that array.
+                    // This handles cases like { "leads": [...] }
+                    if (parsedData && !Array.isArray(parsedData) && typeof parsedData === 'object') {
+                        const values = Object.values(parsedData);
+                        const possibleArray = values.find(val => Array.isArray(val) && val.length > 0 && typeof val[0] === 'object');
+                        if (possibleArray) {
+                            parsedData = possibleArray;
+                        }
+                    }
+
+                    if (Array.isArray(parsedData) && parsedData.length > 0 && typeof parsedData[0] === 'object') {
+                        const table = document.createElement('table');
+                        table.style.width = '100%';
+                        table.style.borderCollapse = 'collapse';
+                        table.style.marginBottom = '1rem';
+
+                        const thead = document.createElement('thead');
+                        const headerRow = document.createElement('tr');
+                        Object.keys(parsedData[0]).forEach(key => {
+                            const th = document.createElement('th');
+                            th.textContent = key;
+                            th.style.border = '1px solid #ccc';
+                            th.style.padding = '8px';
+                            th.style.backgroundColor = '#f0f0f0';
+                            th.style.textAlign = 'left';
+                            headerRow.appendChild(th);
+                        });
+                        thead.appendChild(headerRow);
+                        table.appendChild(thead);
+
+                        const tbody = document.createElement('tbody');
+                        parsedData.forEach(row => {
+                            const tr = document.createElement('tr');
+                            Object.values(row).forEach(val => {
+                                const td = document.createElement('td');
+                                td.textContent = val !== null ? val : '';
+                                td.style.border = '1px solid #ccc';
+                                td.style.padding = '8px';
+                                tr.appendChild(td);
+                            });
+                            tbody.appendChild(tr);
+                        });
+                        table.appendChild(tbody);
+                        div.appendChild(table);
+                    } else {
+                        const pre = document.createElement('pre');
+                        pre.textContent = JSON.stringify(parsedData, null, 2);
+                        pre.style.backgroundColor = '#eee';
+                        pre.style.padding = '10px';
+                        pre.style.overflowX = 'auto';
+                        div.appendChild(pre);
+                    }
+                });
+            }
+
+            const textDiv = document.createElement('div');
+            textDiv.innerText = text;
+            div.appendChild(textDiv);
+
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+    </script>
+</body>
+
+</html>
